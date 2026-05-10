@@ -1,6 +1,10 @@
 # KafkaFilRouge
 
-Real-time tweet analysis pipeline that detects disinformation signals by enriching messages with **sentiment** and **offense** scores using BERT models, then visualising results in Kibana.
+Real-time tweet analysis pipeline for **disinformation campaign detection**.
+
+Tweets are enriched with sentiment and offense scores by BERT models and indexed into Elasticsearch. The goal is to track the *evolution* of these signals over time: a coordinated spike in offensive or negative content across many accounts is a strong indicator of a disinformation campaign. Visualisation and alerting are handled by Kibana.
+
+> **Alerting** — threshold-based alerts (e.g. *average offense > 0.7 over the last 5 minutes*) are intentionally left to [Kibana's native alerting engine](https://www.elastic.co/guide/en/kibana/7.17/alerting-getting-started.html) (Stack Management → Rules and Connectors), which supports email, Slack, and webhook notifications out of the box.
 
 ## Architecture
 
@@ -31,7 +35,7 @@ Each consumer reads every tweet, runs inference independently, and publishes its
 
 ```bash
 # 1. Fix Elasticsearch data directory permissions (Linux / WSL2)
-sudo chown -R 1000:1000 elasticsearch/data
+
 
 # 2. Start all services
 make up          # or: docker-compose up -d --build
