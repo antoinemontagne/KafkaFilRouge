@@ -1,4 +1,2 @@
-confluent-kafka==1.7.0
-elasticsearch>=7.9.2
-docker==4.4.4
-
+confluent-kafka>=2.0.0
+elasticsearch>=7.9.2,<8.0

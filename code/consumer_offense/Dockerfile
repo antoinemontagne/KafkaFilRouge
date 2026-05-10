@@ -1,18 +1,11 @@
-FROM python:3.9
+FROM python:3.9-slim
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 WORKDIR /home
 
-#RUN apt-get update && \
-#  apt-get install -y --no-install-recommends gcc git libssl-dev g++ make && \
-#  cd /tmp && git clone https://github.com/edenhill/librdkafka.git && \
-#  cd librdkafka && git checkout tags/v1.7.0 && \
-#  ./configure --prefix=/usr/ && make && make install && \
-#  cd ../ && rm -rf librdkafka
-
-
 COPY consumer_offense/requirements.txt .
-RUN python -m pip install --upgrade pip
-RUN pip install --no-cache-dir -r requirements.txt
+RUN uv pip install --system --no-cache -r requirements.txt
 
 COPY consumer.py .
 COPY consumer_offense/offense_inference.py .
