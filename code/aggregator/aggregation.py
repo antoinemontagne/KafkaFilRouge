@@ -117,8 +117,11 @@ def main():
             "match_all": {}
         }
     }
-    response = client.delete_by_query(index=ELK_INDEX_NAME, body=delete_query)
-    logging.debug(f"DELETE RESPONSE: {response}")
+    try:
+        response = client.delete_by_query(index=ELK_INDEX_NAME, body=delete_query)
+        logging.debug(f"DELETE RESPONSE: {response}")
+    except Exception as e:
+        logging.warning(f"Could not purge existing documents (index may still be initializing): {e}")
 
     c = Consumer({'bootstrap.servers': KAFKA_BOOTSTRAP_SERVERS,
         'group.id': 'group',
