@@ -10,8 +10,11 @@ def load_model(model_path):
     model.to(device)
 
     # Load the checkpoint and set the model's state dictionary
-    checkpoint = torch.load(model_path, map_location=device)
-    model.load_state_dict(checkpoint['state_dict'])
+    checkpoint = torch.load(model_path, map_location=device, weights_only=False)
+    # strict=False: older checkpoints include position_ids as a persistent buffer,
+    # newer transformers dropped it — the key is unexpected but harmless to skip.
+    model.load_state_dict(checkpoint['state_dict'], strict=False)
+    model.eval()
 
     return model
 

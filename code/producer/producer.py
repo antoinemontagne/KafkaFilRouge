@@ -54,7 +54,6 @@ def main():
     logging.debug("Producer started")
     firstline = True
 
-    dir = '/'.join(os.getcwd().split('\\'))
     for row in rows_from_a_csv_file(FILENAME_DATA):
         actual_timestamp = str(int(time.time()))
         try:
@@ -66,7 +65,7 @@ def main():
                 new_timestamp = row[TIMESTAMP_FIELD]
                 diff, timestamp = ((compute_date(new_timestamp) - compute_date(timestamp))/SPEED).total_seconds(), new_timestamp
                 logging.debug(f"New timestamp: {compute_date(actual_timestamp)}, Time sleep: {diff}")
-                time.sleep(diff)
+                time.sleep(max(0, diff))
 
             send_msg(actual_timestamp, get_other_fields(row), producer)
             producer.flush()
