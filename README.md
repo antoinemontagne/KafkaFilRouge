@@ -26,6 +26,8 @@ Producer ──► Kafka topic (my_stream) ──► Consumer Sentiment ──�
 
 Each consumer reads every tweet, runs inference independently, and publishes its result to a second Kafka topic. The aggregator waits for all consumer results for a given tweet, merges them, and indexes the final document.
 
+![Kibana dashboard](pictures/dashboard_kibana.png)
+
 ## Prerequisites
 
 - Docker and Docker Compose
