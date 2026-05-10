@@ -5,14 +5,15 @@ import torch.nn as nn
 
 
 class SentimentClassifier(torch.nn.Module):
+    """BERT-based classifier returning one of three sentiment classes."""
 
-    def __init__(self, n_classes):
+    def __init__(self, n_classes: int) -> None:
         super().__init__()
         self.bert = BertModel.from_pretrained('bert-base-cased')
         self.drop = nn.Dropout(p=0.3)
         self.out = nn.Linear(self.bert.config.hidden_size, n_classes)
 
-    def forward(self, input_ids, attention_mask, return_dict=False):
+    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, return_dict: bool = False) -> torch.Tensor:
         _, pooled_output = self.bert(
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -22,7 +23,8 @@ class SentimentClassifier(torch.nn.Module):
         return self.out(output)
 
 
-def load_model(model_path, verbose=True):
+def load_model(model_path: str, verbose: bool = True) -> SentimentClassifier:
+    """Load the sentiment model from a legacy pickle, rebuilding with current transformers."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Load the legacy pickle only to extract the state dict, then discard it.
@@ -33,8 +35,7 @@ def load_model(model_path, verbose=True):
     n_classes = state_dict["out.bias"].shape[0]
     del legacy
 
-    # BertModel(config) initialises random weights without downloading the 400 MB
-    # pretrained checkpoint; the real weights come from state_dict below.
+    # BertModel(config) skips the pretrained weight download; real weights come from state_dict.
     config = BertConfig.from_pretrained("bert-base-cased")
     model = SentimentClassifier.__new__(SentimentClassifier)
     nn.Module.__init__(model)
@@ -43,7 +44,6 @@ def load_model(model_path, verbose=True):
     model.out = nn.Linear(config.hidden_size, n_classes)
 
     # strict=False: old checkpoints may include position_ids as a persistent buffer
-    # that newer transformers dropped — safe to skip.
     model.load_state_dict(state_dict, strict=False)
     model.to(device)
     model.eval()
@@ -53,7 +53,8 @@ def load_model(model_path, verbose=True):
     return model
 
 
-def predict(model, text):
+def predict(model: SentimentClassifier, text: str) -> int:
+    """Return the predicted sentiment class index for text."""
     tokenizer = BertTokenizer.from_pretrained('bert-base-cased')
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

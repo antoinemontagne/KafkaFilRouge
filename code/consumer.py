@@ -1,4 +1,4 @@
-from confluent_kafka import Consumer, KafkaError, Producer
+from confluent_kafka import Consumer, KafkaError, Producer, Message
 import os
 import json
 import logging
@@ -14,7 +14,8 @@ INFERENCE_PYTHON_MODEL = os.getenv('INFERENCE_PYTHON_MODEL')
 CONSUMERS_LIST = json.loads(os.getenv('CONSUMERS_LIST'))
 
 
-def msg_process(msg):
+def msg_process(msg: Message) -> dict:
+    """Run inference on the tweet contained in msg and attach the result."""
     val = json.loads(msg.value().decode('utf-8'))
 
     if RETURN_TYPE == 'integer':
@@ -31,27 +32,30 @@ def msg_process(msg):
     return val
 
 
-def acked(err, msg):
+def acked(err: object, msg: object) -> None:
+    """Log Kafka delivery confirmation or failure."""
     if err is not None:
         logging.debug(f'Failed to deliver message: {err}')
     else:
         logging.debug(f'Message envoyé: {str(msg.topic()), str(msg.partition()), str(msg.value())}')
 
 
-def res_send(value, producer):
+def res_send(value: dict, producer: Producer) -> None:
+    """Serialize value and produce it to the aggregation topic."""
     result = json.dumps(value)
     producer.produce(KAFKA_AGGREGATION_TOPIC, value=result, callback=acked)
 
 
-def get_metadata_name_and_id():
+def get_metadata_name_and_id() -> tuple[int, str, str]:
+    """Return (index, metadata_name, return_type) for this consumer based on CONSUMERS_LIST."""
     for idx, consumer in enumerate(CONSUMERS_LIST.items()):
         if INFERENCE_PYTHON_FILE.split('_')[0] == consumer[0]:
             return idx, consumer[0], consumer[1]
-    return 'Rien'
+    raise ValueError(f"Consumer '{INFERENCE_PYTHON_FILE}' not found in CONSUMERS_LIST")
 
 
-def main():
-    # On créé l'instance producer pour envoyer les résultats qui seront calculés
+def main() -> None:
+    """Consume messages from Kafka, run inference, and forward enriched messages."""
     p = Producer({'bootstrap.servers': KAFKA_BOOTSTRAP_SERVERS})
     logging.debug('Producer done')
 
@@ -117,4 +121,3 @@ if __name__ == "__main__":
     model = inference.load_model(model_path)
 
     main()
-

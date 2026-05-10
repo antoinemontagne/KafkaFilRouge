@@ -1,4 +1,4 @@
-from confluent_kafka import Consumer, KafkaError
+from confluent_kafka import Consumer, KafkaError, Message
 import json
 import os
 import logging
@@ -6,6 +6,7 @@ from elasticsearch import Elasticsearch
 from datetime import datetime
 import time
 import socket
+
 
 ELK_INDEX_NAME = os.getenv('ELK_INDEX_NAME')
 CONSUMERS = json.loads(os.getenv('CONSUMERS_LIST'))
@@ -15,12 +16,14 @@ KAFKA_BOOTSTRAP_SERVERS = os.getenv('KAFKA_BOOTSTRAP_SERVERS')
 KAFKA_AGGREGATION_TOPIC = os.getenv('KAFKA_AGGREGATION_TOPIC')
 
 
-def compute_date(time):
-    return datetime.fromtimestamp(int(time))
+def compute_date(timestamp: str) -> datetime:
+    """Convert a Unix timestamp string to a datetime object."""
+    return datetime.fromtimestamp(int(timestamp))
 
 
-def define_index_properties():
-    properties = {'timestamp': "date"}
+def define_index_properties() -> dict[str, str]:
+    """Build the Elasticsearch index mapping from the configured fields and consumers."""
+    properties: dict[str, str] = {'timestamp': 'date'}
     for field in INITIAL_FIELDS:
         properties[field] = 'text'
     for consumer, typ in CONSUMERS.items():
@@ -28,37 +31,29 @@ def define_index_properties():
     return properties
 
 
-def msg_process(client, msg, dico):
+def msg_process(client: Elasticsearch, msg: Message, dico: dict) -> None:
+    """Accumulate partial consumer results; index the document when all consumers have replied."""
     val = json.loads(msg.value().decode('utf-8'))
 
-    if val['timestamp'] not in dico.keys():  # Première métadonnée de ce tweet reçue
-        dico[val['timestamp']] = {key: value for key, value in val.items() if key != 'timestamp'}
+    if val['timestamp'] not in dico:
+        dico[val['timestamp']] = {k: v for k, v in val.items() if k != 'timestamp'}
     else:
-        if len(dico[val['timestamp']]) == len(INITIAL_FIELDS) + len(CONSUMERS) - 1:  # Dernière métadonnée du tweet arrivée
-            final_json = dico[val['timestamp']]
-            del dico[val['timestamp']]
-            for key in val.keys():
+        if len(dico[val['timestamp']]) == len(INITIAL_FIELDS) + len(CONSUMERS) - 1:
+            final_json = dico.pop(val['timestamp'])
+            for key in val:
                 if key not in INITIAL_FIELDS and key != 'timestamp':
                     final_json[key] = val[key]
-            final_json['timestamp'] = compute_date(val['timestamp'])  # Unix Timestamp to Date
-            import_data_into_ELK(client, final_json)  # On stocke dans Elastic
-        else:  # Autre métadonnée du tweet arrivée mais pas la dernière
-            for key in val.keys():
+            final_json['timestamp'] = compute_date(val['timestamp'])
+            import_data_into_elk(client, final_json)
+        else:
+            for key in val:
                 if key not in INITIAL_FIELDS and key != 'timestamp':
                     dico[val['timestamp']][key] = val[key]
 
 
-def import_data_into_ELK(client, data):
+def import_data_into_elk(client: Elasticsearch, data: dict) -> None:
+    """Index a fully enriched tweet document into Elasticsearch."""
     logging.debug(f'##data: {data}')
-    '''body = {
-        'timestamp': data['timestamp'],
-        'pseudo': data['pseudo'],
-        'tweet': data['tweet'],
-        'offense': data['offense'],
-        'sentiment': data['sentiment']   
-    }'''
-
-    # Index the document with the timestamp as the index
     response = client.index(index=ELK_INDEX_NAME, body=data, id=data['timestamp'])
     if response['result'] == 'created':
         logging.debug(f"Document indexed with timestamp: {data['timestamp']}")
@@ -66,9 +61,9 @@ def import_data_into_ELK(client, data):
         logging.debug(f"Failed to index document with timestamp: {data['timestamp']}")
 
 
-def main():
-    # Define the Elasticsearch host
-    elasticsearch_host = 'elasticsearch'  # Container name of Elasticsearch
+def main() -> None:
+    """Connect to Elasticsearch and Kafka, then aggregate and index enriched tweets."""
+    elasticsearch_host = 'elasticsearch'
 
     try:
         elasticsearch_ip = socket.gethostbyname(elasticsearch_host)
@@ -76,65 +71,47 @@ def main():
     except socket.gaierror:
         logging.debug(f"Failed to resolve Elasticsearch hostname: {elasticsearch_host}")
 
-
-    # Create the Elasticsearch client
     client = Elasticsearch(hosts=["http://" + elasticsearch_ip + ":9200"])
 
-    # Initialize the response variable
     response = None
-
-    # Keep checking the connection until a response is received
     while response is None:
         try:
-            # Check the connection by retrieving the cluster information
             response = client.cluster.health()
             logging.debug(f"CLUSTER RESPONSE HEALTH: {response}")
         except Exception as e:
-            # Handle any exceptions and log the error
-            logging.error(f"Error connecting to Elasticsearch, trying again to connect: {e}")
-            time.sleep(1)  # Wait for 1 second before retrying
-    logging.debug(f"Connected to Elasticsearch successfully.")
+            logging.error(f"Error connecting to Elasticsearch, retrying: {e}")
+            time.sleep(1)
+    logging.debug("Connected to Elasticsearch successfully.")
 
     settings = {
-        "settings": {
-            "number_of_shards": 1,
-            "number_of_replicas": 0
-        },
-        "mappings": {
-            "properties": define_index_properties()
-        }
+        "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+        "mappings": {"properties": define_index_properties()},
     }
 
     try:
-        # Create the index with the settings and mappings above if doesn't already exist
         response = client.indices.create(index=ELK_INDEX_NAME, body=settings, ignore=400)
         logging.debug(f"INDEX CREATED: {response}")
     except Exception as e:
         logging.error(f"Error creating the index: {e}")
 
-    delete_query = {
-        "query": {
-            "match_all": {}
-        }
-    }
     try:
-        response = client.delete_by_query(index=ELK_INDEX_NAME, body=delete_query)
+        response = client.delete_by_query(index=ELK_INDEX_NAME, body={"query": {"match_all": {}}})
         logging.debug(f"DELETE RESPONSE: {response}")
     except Exception as e:
         logging.warning(f"Could not purge existing documents (index may still be initializing): {e}")
 
-    c = Consumer({'bootstrap.servers': KAFKA_BOOTSTRAP_SERVERS,
+    c = Consumer({
+        'bootstrap.servers': KAFKA_BOOTSTRAP_SERVERS,
         'group.id': 'group',
-        'auto.offset.reset': 'earliest'})
-
+        'auto.offset.reset': 'earliest',
+    })
     c.subscribe([KAFKA_AGGREGATION_TOPIC])
 
-    dico = {}
+    dico: dict = {}
 
     try:
         while True:
             msg = c.poll(1.0)
-
             if msg is None:
                 continue
             if msg.error():
@@ -144,7 +121,6 @@ def main():
                     logging.debug(f'Error while consuming message: {msg.error()}')
             else:
                 msg_process(client, msg, dico)
-
     except KeyboardInterrupt:
         pass
     finally:

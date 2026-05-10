@@ -1,29 +1,27 @@
 import torch
 import numpy as np
-from transformers import BertForSequenceClassification as bfsc
-from transformers import BertTokenizer
+from transformers import BertForSequenceClassification, BertTokenizer
 
 
-def load_model(model_path):
-    model = bfsc.from_pretrained('bert-base-uncased', num_labels=2)         #, from_tf=True
+def load_model(model_path: str) -> BertForSequenceClassification:
+    """Load the offense detection model from a checkpoint file."""
+    model = BertForSequenceClassification.from_pretrained('bert-base-uncased', num_labels=2)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
 
-    # Load the checkpoint and set the model's state dictionary
     checkpoint = torch.load(model_path, map_location=device, weights_only=False)
-    # strict=False: older checkpoints include position_ids as a persistent buffer,
-    # newer transformers dropped it — the key is unexpected but harmless to skip.
+    # strict=False: old checkpoints include position_ids as a persistent buffer
+    # that newer transformers dropped — safe to skip.
     model.load_state_dict(checkpoint['state_dict'], strict=False)
     model.eval()
 
     return model
 
 
-def predict(model, text):
-    # Load tokenizer and model
+def predict(model: BertForSequenceClassification, text: str) -> int:
+    """Return 1 if text is offensive, 0 otherwise."""
     tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
 
-    # Tokenize input text
     inputs = tokenizer.encode_plus(
         text,
         add_special_tokens=True,
@@ -31,24 +29,16 @@ def predict(model, text):
         return_token_type_ids=True,
         padding='max_length',
         max_length=64,
-        truncation=True
+        truncation=True,
     )
 
-    # Convert inputs to PyTorch tensors
-    input_ids = torch.tensor(inputs['input_ids']).unsqueeze(0)
-    attention_mask = torch.tensor(inputs['attention_mask']).unsqueeze(0)
-    token_type_ids = torch.tensor(inputs['token_type_ids']).unsqueeze(0)
-
-    # Move tensors to device
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    input_ids = input_ids.to(device)
-    attention_mask = attention_mask.to(device)
-    token_type_ids = token_type_ids.to(device)
+    input_ids = torch.tensor(inputs['input_ids']).unsqueeze(0).to(device)
+    attention_mask = torch.tensor(inputs['attention_mask']).unsqueeze(0).to(device)
+    token_type_ids = torch.tensor(inputs['token_type_ids']).unsqueeze(0).to(device)
 
-    # Perform inference
     with torch.no_grad():
         outputs = model(input_ids, attention_mask=attention_mask, token_type_ids=token_type_ids)
-        logits = outputs[0]
-        predictions = np.argmax(logits.detach().cpu().numpy(), axis=1)
+        predictions = np.argmax(outputs[0].detach().cpu().numpy(), axis=1)
 
-    return predictions[0]
+    return int(predictions[0])

@@ -4,6 +4,7 @@ import sys
 import os
 import time
 import logging
+from collections.abc import Generator
 from datetime import datetime
 from confluent_kafka import Producer
 
@@ -11,44 +12,47 @@ from confluent_kafka import Producer
 FILENAME_DATA = os.getenv('FILENAME_DATA')
 SPEED = int(os.getenv('SPEED'))
 TIMESTAMP_FIELD = int(os.getenv('TIMESTAMP_FIELD')) - 1
-INITIAL_FIELDS = {k: v-1 for k, v in json.loads(os.getenv('INITIAL_FIELDS')).items()}
+INITIAL_FIELDS = {k: v - 1 for k, v in json.loads(os.getenv('INITIAL_FIELDS')).items()}
 
 KAFKA_BOOTSTRAP_SERVERS = os.getenv('KAFKA_BOOTSTRAP_SERVERS')
 KAFKA_TOPIC = os.getenv('KAFKA_TOPIC')
 
 
-def acked(err, msg):
+def acked(err: object, msg: object) -> None:
+    """Log Kafka delivery confirmation or failure."""
     if err is not None:
         logging.debug("Failed to deliver message: %s: %s" % (str(msg.value()), str(err)))
     else:
         logging.debug("Topic: %s, Partition: %s, Message produced: %s, " % (str(msg.topic()), str(msg.partition()), str(msg.value())))
 
 
-def rows_from_a_csv_file(filename):
+def rows_from_a_csv_file(filename: str) -> Generator[list[str], None, None]:
+    """Yield one CSV row at a time from filename."""
     with open(filename) as csv_file:
         reader = csv.reader(csv_file, delimiter=',')
         for row in reader:
             yield row
 
 
-def compute_date(time):
-    return datetime.fromtimestamp(int(time))
+def compute_date(timestamp: str) -> datetime:
+    """Convert a Unix timestamp string to a datetime object."""
+    return datetime.fromtimestamp(int(timestamp))
 
 
-def send_msg(timestamp, values, producer):
+def send_msg(timestamp: str, values: dict, producer: Producer) -> None:
+    """Produce a JSON message to the Kafka stream topic."""
     values['timestamp'] = timestamp
     result = json.dumps(values)
     producer.produce(KAFKA_TOPIC, value=result, callback=acked)
 
 
-def get_other_fields(row):
-    dico = {}
-    for k,v in INITIAL_FIELDS.items():
-        dico[k] = row[v]
-    return dico
+def get_other_fields(row: list[str]) -> dict[str, str]:
+    """Extract the configured fields from a CSV row."""
+    return {k: row[v] for k, v in INITIAL_FIELDS.items()}
 
 
-def main():
+def main() -> None:
+    """Read the CSV file and produce each row to Kafka, respecting the original timing."""
     conf = {'bootstrap.servers': KAFKA_BOOTSTRAP_SERVERS}
     producer = Producer(conf)
     logging.debug("Producer started")
@@ -60,10 +64,9 @@ def main():
             if firstline is True:
                 firstline = False
                 timestamp = row[TIMESTAMP_FIELD]
-
             else:
                 new_timestamp = row[TIMESTAMP_FIELD]
-                diff, timestamp = ((compute_date(new_timestamp) - compute_date(timestamp))/SPEED).total_seconds(), new_timestamp
+                diff, timestamp = ((compute_date(new_timestamp) - compute_date(timestamp)) / SPEED).total_seconds(), new_timestamp
                 logging.debug(f"New timestamp: {compute_date(actual_timestamp)}, Time sleep: {diff}")
                 time.sleep(max(0, diff))
 
